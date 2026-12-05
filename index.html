@@ -59,10 +59,14 @@
     const isPin = n => n && pinKw.some(k => n.toLowerCase().replace(/[\s_-]+/g,'').includes(k.replace(/[\s_-]+/g,'')));
 
     async function loadModel() {
-      st.textContent = 'Скачивание base64…';
-      const res = await fetch('./nodemcu.glb.b64');
-      if (!res.ok) throw new Error('b64 fetch failed');
-      const b64 = await res.text();
+      const parts = [];
+      for (let i = 0; i < 5; i++) {
+        st.textContent = `Скачивание части ${i+1}/5…`;
+        const res = await fetch(`./nodemcu.part${i}.b64`);
+        if (!res.ok) throw new Error('part ' + i + ' failed');
+        parts.push(await res.text());
+      }
+      const b64 = parts.join('');
       st.textContent = 'Декодирование…';
       const bin = atob(b64.trim());
       const bytes = new Uint8Array(bin.length);
