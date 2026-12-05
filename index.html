@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NodeMCU ESP8266 3D (без ножек) — STL</title>
+  <style>
+    *{margin:0;padding:0;box-sizing:border-box}
+    body{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;overflow:hidden;height:100vh}
+    #c{width:100%;height:100%}
+    .ui{position:absolute;top:16px;left:16px;z-index:10;max-width:360px;background:rgba(15,23,42,.85);backdrop-filter:blur(10px);padding:14px 16px;border-radius:12px;border:1px solid rgba(255,255,255,.08);display:flex;flex-direction:column;gap:10px}
+    button{appearance:none;border:none;background:linear-gradient(135deg,#3b82f6,#1d4ed8);color:#fff;font-weight:600;padding:10px 16px;border-radius:10px;cursor:pointer}
+    button:disabled{opacity:.5}
+    .hint{position:absolute;bottom:16px;left:16px;font-size:.75rem;opacity:.5}
+  </style>
+</head>
+<body>
+  <div class="ui">
+    <h1 style="font-size:1.05rem">NodeMCU ESP8266 (без ножек)</h1>
+    <p style="font-size:.8rem;opacity:.8">Профессиональная модель CC0. Штырьки убраны. STL для 3D-печати (мм).</p>
+    <button id="btn" disabled>⏳ Загрузка…</button>
+    <div id="st" style="font-size:.75rem;opacity:.7">Загрузка модели…</div>
+  </div>
+  <div class="hint">ЛКМ — вращение · ПКМ — панорама · Колесо — зум</div>
+  <div id="c"></div>
+  <script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.170.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.170.0/examples/jsm/"}}</script>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { STLExporter } from 'three/addons/exporters/STLExporter.js';
+
+    const st = document.getElementById('st');
+    const btn = document.getElementById('btn');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xe8eaed);
+    const camera = new THREE.PerspectiveCamera(40, innerWidth/innerHeight, 0.001, 10);
+    camera.position.set(0.08, 0.06, 0.1);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    document.getElementById('c').appendChild(renderer.domElement);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0, 0.005, 0);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.65));
+    const key = new THREE.DirectionalLight(0xffffff, 1.2);
+    key.position.set(0.15, 0.25, 0.2);
+    key.castShadow = true;
+    scene.add(key);
+    scene.add(new THREE.DirectionalLight(0xb0c4de, 0.45).translateX(-0.2).translateY(0.1).translateZ(-0.15));
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(1,1), new THREE.ShadowMaterial({ opacity: 0.2 }));
+    ground.rotation.x = -Math.PI/2; ground.position.y = -0.001; ground.receiveShadow = true; scene.add(ground);
+    const exportGroup = new THREE.Group(); scene.add(exportGroup);
+
+    const pinKw = ['pin','pins','header','headers','leg','legs','male','pinheader','header_pin'];
+    const isPin = n => n && pinKw.some(k => n.toLowerCase().replace(/[\s_-]+/g,'').includes(k.replace(/[\s_-]+/g,'')));
+
+    async function loadModel() {
+      st.textContent = 'Скачивание base64…';
+      const res = await fetch('./nodemcu.glb.b64');
+      if (!res.ok) throw new Error('b64 fetch failed');
+      const b64 = await res.text();
+      st.textContent = 'Декодирование…';
+      const bin = atob(b64.trim());
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'model/gltf-binary' }));
+      const loader = new GLTFLoader();
+      loader.load(url, (gltf) => {
+        const root = gltf.scene;
+        let pinCount = 0, meshCount = 0;
+        const toRemove = [];
+        root.traverse(obj => {
+          if (!obj.isMesh) return;
+          meshCount++;
+          obj.castShadow = true; obj.receiveShadow = true;
+          let geoHit = false;
+          if (obj.geometry) {
+            obj.geometry.computeBoundingBox();
+            const bb = obj.geometry.boundingBox;
+            if (bb) {
+              const s = new THREE.Vector3(); bb.getSize(s);
+              if (Math.min(s.x, s.z) < 0.002 && s.y > 0.004 && s.y < 0.02) geoHit = true;
+            }
+          }
+          const wp = new THREE.Vector3(); obj.getWorldPosition(wp);
+          if (isPin(obj.name) || (geoHit && wp.y < 0.002)) { toRemove.push(obj); pinCount++; }
+        });
+        toRemove.forEach(o => o.parent && o.parent.remove(o));
+        const box = new THREE.Box3().setFromObject(root);
+        const c = box.getCenter(new THREE.Vector3()); root.position.sub(c);
+        const box2 = new THREE.Box3().setFromObject(root); root.position.y -= box2.min.y;
+        exportGroup.add(root);
+        const size = box2.getSize(new THREE.Vector3());
+        const max = Math.max(size.x, size.y, size.z);
+        camera.position.set(max*1.4, max*1.1, max*1.6);
+        controls.target.set(0, size.y*0.3, 0); controls.update();
+        st.textContent = `Готово. Мешей: ${meshCount}, убрано штырьков: ~${pinCount}`;
+        btn.disabled = false; btn.textContent = '⬇ Скачать STL для печати';
+        URL.revokeObjectURL(url);
+      }, null, e => { st.textContent = 'Ошибка GLB: ' + e.message; });
+    }
+    loadModel().catch(e => { st.textContent = 'Ошибка: ' + e.message; });
+
+    (function animate(){ requestAnimationFrame(animate); controls.update(); renderer.render(scene, camera); })();
+    addEventListener('resize', () => { camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+    const exporter = new STLExporter();
+    btn.onclick = () => {
+      btn.disabled = true; btn.textContent = 'Генерация STL…';
+      setTimeout(() => {
+        const bak = exportGroup.scale.x;
+        exportGroup.scale.setScalar(1000); exportGroup.updateMatrixWorld(true);
+        const result = exporter.parse(exportGroup, { binary: true });
+        exportGroup.scale.setScalar(bak); exportGroup.updateMatrixWorld(true);
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([result], { type: 'application/octet-stream' }));
+        a.download = 'NodeMCU_ESP8266_no_pins_print.stl';
+        a.click(); URL.revokeObjectURL(a.href);
+        btn.disabled = false; btn.textContent = '⬇ Скачать STL для печати';
+      }, 40);
+    };
+  </script>
+</body>
+</html>
